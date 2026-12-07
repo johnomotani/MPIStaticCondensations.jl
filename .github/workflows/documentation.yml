@@ -18,6 +18,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: julia-actions/setup-julia@latest
+        with:
+          version: 1.12
       - uses: julia-actions/cache@v3
       - name: Build and deploy
         env:
