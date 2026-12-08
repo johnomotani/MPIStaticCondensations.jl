@@ -1702,7 +1702,7 @@ function mpi_static_condensation(dimensions::Vector{<:Dimension};
                                                   level_allocate_shared_int_list[1:end-2],
                                                   level_synchronize_shared_list[1:end-2]))
         first_sc_info =
-            get_shared_sparse_matrix_info(dimensions, li[1].level_shared_comm, lai,
+            get_shared_sparse_matrix_info(dimensions, li[1].level_shared_comm, lai, lsync,
                                           li[1].block_sizes, li[1].bottom_vector_indices,
                                           li[1].bottom_vector_indices,
                                           variable_dimensions[1], variable_dimensions[1];
@@ -1717,7 +1717,7 @@ function mpi_static_condensation(dimensions::Vector{<:Dimension};
             else
                 sc_info[ivar,1] =
                     get_shared_sparse_matrix_info(dimensions, li[1].level_shared_comm,
-                                                  lai, li[1].block_sizes,
+                                                  lai, lsync, li[1].block_sizes,
                                                   li[ivar].bottom_vector_indices,
                                                   li[1].bottom_vector_indices,
                                                   variable_dimensions[ivar],
@@ -1739,7 +1739,7 @@ function mpi_static_condensation(dimensions::Vector{<:Dimension};
                         sc_info[ivar,jvar] =
                             get_shared_sparse_matrix_info(dimensions,
                                                           li[1].level_shared_comm, lai,
-                                                          li[1].block_sizes,
+                                                          lsync, li[1].block_sizes,
                                                           li[ivar].bottom_vector_indices,
                                                           li[jvar].bottom_vector_indices,
                                                           variable_dimensions[ivar],
