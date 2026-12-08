@@ -50,7 +50,7 @@ end
 
 # This version has a single block, and operations are parallelised using shared-memory
 # MPI.
-struct BlockAinvDotBShared{Nvar,Tf,Ti,Tb,Tind,Tsync}
+struct BlockAinvDotBShared{Nvar,Tf,Ti,Tb,Tind,Tv,Tsync}
     block::Tb
     partial_block::Matrix{Tf}
     block_rowinds::NTuple{Nvar,Tind}
@@ -63,7 +63,7 @@ struct BlockAinvDotBShared{Nvar,Tf,Ti,Tb,Tind,Tsync}
     partial_col_ranges::NTuple{Nvar,UnitRange{Ti}}
     partial_vector_col_range::UnitRange{Ti}
     partial_vector_row_range::UnitRange{Ti}
-    vector_buffer_block_in::Vector{Tf}
+    vector_buffer_block_in::Tv
     vector_buffer_block_out::Vector{Tf}
     synchronize_shared::Tsync
 
@@ -75,7 +75,7 @@ struct BlockAinvDotBShared{Nvar,Tf,Ti,Tb,Tind,Tsync}
                                      allocate_shared_float::Fa,
                                      synchronize_shared::Fs) where {Nvar,Tf,Ti,Tind<:AbstractVector{Ti},Fa,Fs}
         if isempty(block_rowinds) || isempty(block_colinds)
-            return new{Nvar,Tf,Ti,Matrix{Tf},Tind,Fs}(
+            return new{Nvar,Tf,Ti,Matrix{Tf},Tind,Vector{Tf},Fs}(
                        zeros(Tf, 0, 0), zeros(Tf, 0, 0), ntuple(i->zeros(Ti, 0), Nvar),
                        zeros(Ti, 0), ntuple(i->zeros(Ti, 0), Nvar),
                        ntuple(i->zeros(Ti, 0), Nvar), zeros(Ti, 0), zeros(Ti, 0),
@@ -117,7 +117,7 @@ struct BlockAinvDotBShared{Nvar,Tf,Ti,Tb,Tind,Tsync}
         vector_buffer_block_in[partial_vector_col_range] .= 0.0
         vector_buffer_block_out .= 0.0
 
-        return new{Nvar,Tf,Ti,typeof(block),Tind,Fs}(
+        return new{Nvar,Tf,Ti,typeof(block),Tind,typeof(vector_buffer_block_in),Fs}(
                    block, partial_block, block_rowinds, block_partial_vector_rowinds,
                    block_row_ranges, block_colinds, block_partial_colinds,
                    bottom_block_vector_colinds, bottom_block_partial_vector_colinds,
