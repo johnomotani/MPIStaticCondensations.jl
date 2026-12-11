@@ -431,6 +431,83 @@ end
 
 DefaultBlockSizesHeuristic{Ti} = FastSlow{Ti}
 
+function parse_block_sizes_heuristic(block_sizes_heuristic_input::String, Ti::Type)
+    heuristic_types = Dict("FastSlow" => FastSlow, "LevelMultiplier" => LevelMultiplier)
+    function parse_heuristic_type(input, typestring)
+        htype = heuristic_types[typestring]
+        if input == typestring
+            return htype{Ti}()
+        else
+            # Type is followed by some arguments, e.g. "FastSlow(2, 8)".
+            argmatch = match(Regex(raw"^[[:space:]]*" * typestring * raw"\((.*)\)[[:space:]]*$"), input)
+            if argmatch === nothing
+                error("Unrecognised arguments to $typestring: $input")
+            end
+            argstring = argmatch.captures[1]
+            if match(r"^[[:space:]]*$", argstring) !== nothing
+                # Only whitespace in arguments.
+                return htype{Ti}()
+            end
+            splitstring = split(argstring, ",")
+            args = parse.(Ti, splitstring)
+            return htype{Ti}(args...)
+        end
+    end
+
+    # Check for empty input.
+    if block_sizes_heuristic_input == ""
+        return nothing
+    end
+
+    # Parse instances of BlockSizesHeuristic subtypes
+    for t ∈ keys(heuristic_types)
+        if occursin(t, block_sizes_heuristic_input)
+            return parse_heuristic_type(block_sizes_heuristic_input, t)
+        end
+    end
+
+    # Look for Vector{Vector{Ti}}
+    # Get the contents of the outer vector, as a single string.
+    outer_match = match(r"^[[:space:]]*\[(.*)\][[:space:]]*$",
+                        block_sizes_heuristic_input)
+    if outer_match !== nothing
+        outer_contents = outer_match.captures[1]
+        # Extract the the inner vectors
+        inner_match =
+            match(r"^[[:space:]]*(\[.*\][[:space:]]*,[[:space:]]*)*(\[.*\][[:space:]]*)$",
+                  outer_contents)
+        inner_contents = AbstractString[]
+        offset = 0
+        previous_length = 0
+        next_inner_match = match(r"^[[:space:]]*(\[[^\]]*\][[:space:]]*,[[:space:]]*)",
+                                 outer_contents)
+        while next_inner_match !== nothing
+            offset = next_inner_match.offsets[1]
+            previous_length = length(next_inner_match.captures[1])
+            push!(inner_contents, next_inner_match.captures[1])
+            next_inner_match = match(Regex("^.{$(offset - 1 + previous_length)}" * raw"[[:space:]]*(\[[^\]]*\][[:space:]]*,[[:space:]]*)"),
+                                     outer_contents)
+        end
+        last_inner_match = match(Regex("^.{$(offset - 1 + previous_length)}" * raw"[[:space:]]*(\[[^\]]*\][[:space:]]*)$"),
+                                 outer_contents)
+        if last_inner_match !== nothing
+            push!(inner_contents, last_inner_match.captures[1])
+            # Extract the contents of inner vectors, and parse into integers, collecting
+            # in Vector{Vector{Ti}}.
+            inner_contents_matches = [match(r"\[(.*)\]", c) for c ∈ inner_contents]
+            if !any(x === nothing for x ∈ inner_contents_matches)
+                return [parse.(Ti, split(m.captures[1], ","))
+                        for m ∈ inner_contents_matches]
+            end
+        end
+    end
+
+    # Nothing matched, so error.
+    error("Unrecognised input '$block_sizes_heuristic_input' for block_sizes_heuristic.")
+
+    return nothing
+end
+
 include("shared_sparse_buffers.jl")
 include("block_S.jl")
 include("block_C.jl")
@@ -1446,7 +1523,7 @@ matrices being factorized.
 """
 function mpi_static_condensation(dimensions::Vector{<:Dimension};
                                  variable_dimensions::Tuple=(nothing,),
-                                 block_sizes_heuristic::Union{Nothing,BlockSizesHeuristic,Vector{<:Vector{<:Integer}}}=nothing,
+                                 block_sizes_heuristic::Union{Nothing,BlockSizesHeuristic,Vector{<:Vector{<:Integer}},String}=nothing,
                                  reduce_proc_count_with_blocks::Bool=false,
                                  sparse_C_blocks::Bool=true,
                                  mumps_fill_in_threshold::Number=1.0,
@@ -1481,6 +1558,10 @@ function mpi_static_condensation(dimensions::Vector{<:Dimension};
               * "($comm_size).")
     end
 
+    if isa(block_sizes_heuristic, String)
+        block_sizes_heuristic = parse_block_sizes_heuristic(block_sizes_heuristic,
+                                                            ind_type)
+    end
     if block_sizes_heuristic === nothing
         block_sizes_heuristic = DefaultBlockSizesHeuristic{ind_type}()
     end
