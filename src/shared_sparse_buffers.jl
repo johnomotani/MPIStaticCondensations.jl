@@ -236,18 +236,21 @@ function add_row_inds!(rv, idim, dimensions, block_sizes, nblock_list, row_indic
 end
 
 function get_shared_sparse_matrix_info(dimensions::Vector{<:Dimension}, shared_comm,
-                                       allocate_shared_int::F,
+                                       allocate_shared_int::F1, synchronize_shared::F2=nothing,
                                        block_sizes::Union{Vector{<:Integer},Nothing}=nothing,
                                        row_indices::Union{Vector{<:Integer},Nothing}=nothing,
                                        column_indices::Union{Vector{<:Integer},Nothing}=nothing,
                                        row_dimensions::Union{UnitRange{<:Integer},Vector{<:Integer},Nothing}=nothing,
                                        column_dimensions::Union{UnitRange{<:Integer},Vector{<:Integer},Nothing}=nothing;
                                        include_dense_boundaries::Bool=true, stencil::String="element",
-                                       ind_type::Type=Int64) where F
+                                       ind_type::Type=Int64) where {F1, F2}
     @inbounds begin
         point_stencil = (stencil == "point")
         n_local_list = [d.n_local for d ∈ dimensions]
         n_total = prod(n_local_list; init=1)
+        if synchronize_shared === nothing
+            synchronize_shared = () -> MPI.Barrier(shared_comm)
+        end
         if block_sizes === nothing
             block_sizes = ones(ind_type, length(dimensions))
         end
@@ -282,7 +285,7 @@ function get_shared_sparse_matrix_info(dimensions::Vector{<:Dimension}, shared_c
         if m == 0 || n == 0
             # No entries so do not need shared-memory allocation.
             return (; m, n, colptr=ones(ind_type, n + 1), rowval_list=Vector{ind_type}[],
-                    nzval_length=0)
+                    nzval_length=0, rowval_storage=zeros(ind_type, 0))
         end
 
         for (idim, d) ∈ enumerate(dimensions)
@@ -449,7 +452,7 @@ function get_shared_sparse_matrix_info(dimensions::Vector{<:Dimension}, shared_c
             push!(cp, n_nonzero + 1)
         end
 
-        MPI.Barrier(shared_comm)
+        synchronize_shared()
 
         nzval_length = sum(n < 0 ? colptr[-n] : n for n ∈ @view(colptr[1:end-1]))
         rowval_length = sum(n for n ∈ @view(colptr[1:end-1]) if n > 0)
@@ -470,15 +473,15 @@ function get_shared_sparse_matrix_info(dimensions::Vector{<:Dimension}, shared_c
             push!(rowval_list, this_rv)
         end
 
-        MPI.Barrier(shared_comm)
+        synchronize_shared()
 
         if shared_comm_rank == 0
             colptr .= cp
         end
 
-        MPI.Barrier(shared_comm)
+        synchronize_shared()
 
-        return (; m, n, colptr, rowval_list, nzval_length)
+        return (; m, n, colptr, rowval_list, nzval_length, rowval_storage)
     end
 end
 
@@ -504,25 +507,22 @@ The returned matrix has type `FixedSparseCSC`.
 """
 function get_shared_sparse_matrix_csc_buffer(dimensions::Vector{<:Dimension},
                                              shared_comm, allocate_shared_float::F1,
-                                             allocate_shared_int::F2;
+                                             allocate_shared_int::F2,
+                                             synchronize_shared::F3=nothing;
                                              block_sizes::Union{Vector{<:Integer},Nothing}=nothing,
                                              row_indices::Union{Vector{<:Integer},Nothing}=nothing,
                                              column_indices::Union{Vector{<:Integer},Nothing}=nothing,
                                              row_dimensions::Union{AbstractVector{<:Integer},Nothing}=nothing,
                                              column_dimensions::Union{AbstractVector{<:Integer},Nothing}=nothing,
                                              stencil::String="element",
-                                             ind_type::Type=Int64) where {F1, F2}
+                                             ind_type::Type=Int64) where {F1, F2, F3}
     buffer_info = get_shared_sparse_matrix_info(dimensions, shared_comm,
-                                                allocate_shared_int, block_sizes,
-                                                row_indices, column_indices,
+                                                allocate_shared_int, synchronize_shared,
+                                                block_sizes, row_indices, column_indices,
                                                 row_dimensions, column_dimensions;
                                                 stencil, ind_type)
-    if isempty(buffer_info.rowval_list)
-        rowval = ind_type[]
-    else
-        rowval = vcat(buffer_info.rowval_list...)
-    end
     nzval = allocate_shared_float(buffer_info.nzval_length)
 
-    return FixedSparseCSC(buffer_info.m, buffer_info.n, buffer_info.colptr, rowval, nzval)
+    return FixedSparseCSC(buffer_info.m, buffer_info.n, buffer_info.colptr,
+                          buffer_info.rowval_storage, nzval)
 end

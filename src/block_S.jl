@@ -31,11 +31,11 @@ struct BlockS{Nvar,Ti,Tm,Trange,Tdbr,Tsync}
         if full_dense_boundaries_ranges !== nothing
             dense_boundaries_col_ranges =
                 [[searchsortedfirst(bottom_vector_indices[i[1]],first(r)):searchsortedfirst(bottom_vector_indices[i[1]],last(r))
-                  for r ∈ full_dense_boundaries_ranges[i]]
+                  for r ∈ full_dense_boundaries_col_ranges[i]]
                  for i ∈ CartesianIndices(full_dense_boundaries_col_ranges)]
             dense_boundaries_row_ranges =
                 [[searchsortedfirst(bottom_vector_indices[i[1]],first(r)):searchsortedfirst(bottom_vector_indices[i[1]],last(r))
-                  for r ∈ full_dense_boundaries_ranges[i]]
+                  for r ∈ full_dense_boundaries_row_ranges[i]]
                  for i ∈ CartesianIndices(full_dense_boundaries_row_ranges)]
         else
             dense_boundaries_col_ranges = nothing
@@ -83,11 +83,11 @@ struct BlockDenseS{Nvar,Ti,Tm,Tind,Tdbr,Tsync}
         if full_dense_boundaries_ranges !== nothing
             dense_boundaries_col_ranges =
                 [[searchsortedfirst(bottom_vector_indices[i[1]],first(r))+block_range_offsets[i[1]]:searchsortedfirst(bottom_vector_indices[i[1]],last(r))+block_range_offsets[i[1]]
-                  for r ∈ full_dense_boundaries_ranges[i]]
+                  for r ∈ full_dense_boundaries_col_ranges[i]]
                  for i ∈ CartesianIndices(full_dense_boundaries_col_ranges)]
             dense_boundaries_row_ranges =
                 [[searchsortedfirst(bottom_vector_indices[i[1]],first(r))+block_range_offsets[i[1]]:searchsortedfirst(bottom_vector_indices[i[1]],last(r))+block_range_offsets[i[1]]
-                  for r ∈ full_dense_boundaries_ranges[i]]
+                  for r ∈ full_dense_boundaries_row_ranges[i]]
                  for i ∈ CartesianIndices(full_dense_boundaries_row_ranges)]
         else
             dense_boundaries_col_ranges = nothing

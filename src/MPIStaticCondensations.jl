@@ -1687,13 +1687,22 @@ function mpi_static_condensation(dimensions::Vector{<:Dimension};
     level_allocate_shared_int_list =
         [(args...) -> allocate_shared_int(args...; comm=li[1].level_shared_comm)
          for li ∈ level_info_list]
+    function get_level_sync(li)
+        if synchronize_shared === nothing
+            return () -> MPI.Barrier(li[1].level_shared_comm)
+        else
+            return () -> synchronize_shared(; comm=li[1].level_shared_comm)
+        end
+    end
+    level_synchronize_shared_list = Tuple(get_level_sync(li) for li ∈ level_info_list)
     schur_complement_buffer_info_list = []
     final_sc_solver_is_mumps = false
     final_level = n_levels
-    for (level, (li, lai)) ∈ enumerate(zip(level_info_list[1:end-2],
-                                           level_allocate_shared_int_list[1:end-2]))
+    for (level, (li, lai, lsync)) ∈ enumerate(zip(level_info_list[1:end-2],
+                                                  level_allocate_shared_int_list[1:end-2],
+                                                  level_synchronize_shared_list[1:end-2]))
         first_sc_info =
-            get_shared_sparse_matrix_info(dimensions, li[1].level_shared_comm, lai,
+            get_shared_sparse_matrix_info(dimensions, li[1].level_shared_comm, lai, lsync,
                                           li[1].block_sizes, li[1].bottom_vector_indices,
                                           li[1].bottom_vector_indices,
                                           variable_dimensions[1], variable_dimensions[1];
@@ -1708,7 +1717,7 @@ function mpi_static_condensation(dimensions::Vector{<:Dimension};
             else
                 sc_info[ivar,1] =
                     get_shared_sparse_matrix_info(dimensions, li[1].level_shared_comm,
-                                                  lai, li[1].block_sizes,
+                                                  lai, lsync, li[1].block_sizes,
                                                   li[ivar].bottom_vector_indices,
                                                   li[1].bottom_vector_indices,
                                                   variable_dimensions[ivar],
@@ -1730,7 +1739,7 @@ function mpi_static_condensation(dimensions::Vector{<:Dimension};
                         sc_info[ivar,jvar] =
                             get_shared_sparse_matrix_info(dimensions,
                                                           li[1].level_shared_comm, lai,
-                                                          li[1].block_sizes,
+                                                          lsync, li[1].block_sizes,
                                                           li[ivar].bottom_vector_indices,
                                                           li[jvar].bottom_vector_indices,
                                                           variable_dimensions[ivar],
@@ -1834,61 +1843,19 @@ function mpi_static_condensation(dimensions::Vector{<:Dimension};
     # dense-matrix LU solver for the last Schur complement solve as long as the last Schur
     # complement matrix is not too small.
     if final_sc_solver_is_mumps
-        if synchronize_shared === nothing
-            level_synchronize_shared = () -> MPI.Barrier(shared_comm)
-        else
-            level_synchronize_shared = synchronize_shared
-        end
         this_level_sc =
             get_mumps_solver(dimensions, schur_complement_buffer_list[end], comm,
-                             level_synchronize_shared, timer)
+                             level_synchronize_shared_list[end], timer)
     elseif level_info_list[end][1].level_shared_comm != MPI.COMM_NULL
         last_level_info = level_info_list[end]
         # Always use 'shared memory' solver on last level
-        if last_level_info[1].block_comm != MPI.COMM_NULL
-            block_comm_rank = MPI.Comm_rank(last_level_info[1].block_comm)
-            block_comm_size = MPI.Comm_size(last_level_info[1].block_comm)
-            if block_comm_size == shared_comm_size
-                last_block_allocate_shared_float = allocate_shared_float
-                last_block_allocate_shared_int = allocate_shared_int
-                if synchronize_shared === nothing
-                    last_block_synchronize_shared = () -> MPI.Barrier(last_level_info[1].block_comm)
-                else
-                    last_block_synchronize_shared = synchronize_shared
-                end
-            else
-                last_block_allocate_shared_float = (args...) -> allocate_shared_float(args...; comm=last_level_info[1].block_comm)
-                last_block_allocate_shared_int = (args...) -> allocate_shared_int(args...; comm=last_level_info[1].block_comm)
-                last_block_synchronize_shared = () -> MPI.Barrier(last_level_info[1].block_comm)
-            end
-
-            if !all(nblock_list[length(level_info_list)] .== 1)
-                # In principle we could have multiple blocks on the last level, but we
-                # would need a more complicated setup for the `fake_level_info` below to
-                # support that. It does not seem likely that it is a useful feature
-                # (probably slower than continuing to combine down to one block), so for
-                # simplicity just error if the last entry of block_sizes_list does not
-                # define a single block covering the whole grid.
-                last_level = length(level_info_list)
-                error("Last entry of block_sizes_list should include the whole grid in "
-                      * "one block. Last entry was $(block_sizes_list[last_level]), "
-                      * "which corresponds to nblock=$(nblock_list[last_level]).")
-            end
-        end
         last_level_shared_comm = last_level_info[1].level_shared_comm
-        level_allocate_shared_float = (args...) -> allocate_shared_float(args...; comm=last_level_shared_comm)
-        level_allocate_shared_int = (args...) -> allocate_shared_int(args...; comm=last_level_shared_comm)
-        last_parallel_schur = sum(li.global_bottom_vector_size for li ∈ last_level_info) ≥ 1024
-        if reduce_proc_count_with_blocks || synchronize_shared === nothing
-            level_synchronize_shared = () -> MPI.Barrier(last_level_shared_comm)
-        else
-            level_synchronize_shared = synchronize_shared
-        end
         this_level_sc =
             mpi_dense_lu(last_matrix_buffer, 128, last_level_shared_comm,
                          last_level_shared_comm, MPI.COMM_SELF,
-                         level_allocate_shared_float, level_allocate_shared_int;
-                         synchronize_shared=level_synchronize_shared,
+                         level_allocate_shared_float_list[end],
+                         level_allocate_shared_int_list[end];
+                         synchronize_shared=level_synchronize_shared_list[end],
                          distributed_block_rows=1, skip_factorization=true, check_lu)
     else
         this_level_sc = MPIStaticCondensationNull{data_type}()
@@ -2037,13 +2004,9 @@ function mpi_static_condensation(dimensions::Vector{<:Dimension};
             this_dense_boundaries_buffers = nothing
         end
 
-        if level < final_level
-            if reduce_proc_count_with_blocks || synchronize_shared === nothing
-                level_synchronize_shared = () -> MPI.Barrier(this_level_shared_comm)
-            else
-                level_synchronize_shared = synchronize_shared
-            end
+        level_synchronize_shared = level_synchronize_shared_list[level]
 
+        if level < final_level
             if this_level_info[1].block_comm == MPI.COMM_NULL
                 block_comm_rank = 0
                 block_comm_size = 1
@@ -2063,12 +2026,16 @@ function mpi_static_condensation(dimensions::Vector{<:Dimension};
                 if synchronize_shared === nothing
                     block_synchronize_shared = () -> MPI.Barrier(this_level_info[1].block_comm)
                 else
-                    block_synchronize_shared = synchronize_shared
+                    block_synchronize_shared = () -> synchronize_shared(; comm=this_level_info[1].block_comm)
                 end
             else
                 block_allocate_shared_float = (args...) -> allocate_shared_float(args...; comm=this_level_info[1].block_comm)
                 block_allocate_shared_int = (args...) -> allocate_shared_int(args...; comm=this_level_info[1].block_comm)
-                block_synchronize_shared = () -> MPI.Barrier(this_level_info[1].block_comm)
+                if synchronize_shared === nothing
+                    block_synchronize_shared = () -> MPI.Barrier(this_level_info[1].block_comm)
+                else
+                    block_synchronize_shared = () -> synchronize_shared(; comm=this_level_info[1].block_comm)
+                end
             end
 
             if level == 1
