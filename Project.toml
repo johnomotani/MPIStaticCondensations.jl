@@ -1,6 +1,6 @@
 name = "MPIStaticCondensations"
 uuid = "1117417e-d6fb-49f6-b48a-789e42697a0a"
-version = "1.1.1"
+version = "1.1.2"
 authors = ["John Omotani <john.omotani@ukaea.uk> and contributors"]
 
 [deps]
